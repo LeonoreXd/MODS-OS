@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+ #!/usr/bin/env bash
 # Download and verify the official Arch Linux ARM generic tarball.
 
 ALARM_URL="${ALARM_URL:-http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz}"
@@ -20,9 +20,17 @@ fetch_alarm() {
     curl -fL --retry 3 -o "$out.sig" "$ALARM_URL.sig"
 
     gnupg="$(mktemp -d)"
-    for ks in hkps://keyserver.ubuntu.com hkps://keys.openpgp.org; do
-        if GNUPGHOME="$gnupg" gpg --batch --keyserver "$ks" --recv-keys "$ALARM_KEY"; then ok=1; break; fi
+    # HTTPS first: gpg's own keyserver client (dirmngr) often fails in Termux.
+    # The source of the key does not matter: the full fingerprint is checked below.
+    for ks in https://keyserver.ubuntu.com https://pgp.mit.edu; do
+        if curl -fsSL --retry 2 -o "$gnupg/key.asc" "$ks/pks/lookup?op=get&options=mr&search=0x$ALARM_KEY" \
+            && GNUPGHOME="$gnupg" gpg --batch --import "$gnupg/key.asc"; then ok=1; break; fi
     done
+    if ((!ok)); then
+        for ks in hkps://keyserver.ubuntu.com hkps://keys.openpgp.org; do
+            if GNUPGHOME="$gnupg" gpg --batch --keyserver "$ks" --recv-keys "$ALARM_KEY"; then ok=1; break; fi
+        done
+    fi
     if ((ok)); then
         status="$(GNUPGHOME="$gnupg" gpg --batch --status-fd 1 --verify "$out.sig" "$out" 2>/dev/null || true)"
         rm -rf "$gnupg"
