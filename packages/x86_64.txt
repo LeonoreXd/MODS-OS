@@ -1,0 +1,6 @@
+# PC only
+networkmanager
+efibootmgr
+dosfstools
+e2fsprogs
+btrfs-progs

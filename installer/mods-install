@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# MODS OS installer (x86_64, UEFI). It installs ONLY into a filesystem that you have
+# already partitioned, formatted and mounted. It never partitions or formats a disk.
+set -Eeuo pipefail
+
+usage() {
+    cat <<'U'
+usage:
+  mods-install --check
+  mods-install --target /mnt --user NAME [options]
+options:
+  --hostname NAME     default: modsos
+  --timezone ZONE     default: Asia/Jakarta
+  --locale LOCALE     default: en_US.UTF-8
+  --keymap MAP        default: us
+  --desktop none|xfce default: none
+  --dry-run           show the plan, change nothing
+Mount the root partition on the target and the EFI partition on <target>/boot first.
+U
+}
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
+die() { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+target="" user="" hostname=modsos timezone=Asia/Jakarta locale=en_US.UTF-8 keymap=us desktop=none dry=0 check=0
+while (($#)); do
+    case "$1" in
+        --target|--user|--hostname|--timezone|--locale|--keymap|--desktop)
+            (($# >= 2)) || die "$1 needs a value" 2
+            declare "${1#--}=$2"; shift 2 ;;
+        --dry-run) dry=1; shift ;;
+        --check) check=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; die "unknown argument: $1" 2 ;;
+    esac
+done
+
+deps=(pacstrap genfstab arch-chroot findmnt lsblk bootctl mountpoint)
+check_env() {
+    local ok=0 c
+    [[ "$(uname -m)" == x86_64 ]] && log "OK   architecture x86_64" || { log "FAIL architecture $(uname -m)"; ok=4; }
+    [[ -d /sys/firmware/efi ]] && log "OK   booted in UEFI mode" || { log "FAIL not booted in UEFI mode"; ok=4; }
+    ((EUID == 0)) && log "OK   running as root" || { log "FAIL not root"; ok=4; }
+    for c in "${deps[@]}"; do
+        command -v "$c" >/dev/null || { log "FAIL missing command: $c"; ok=3; }
+    done
+    return "$ok"
+}
+if ((check)); then rc=0; check_env || rc=$?; exit "$rc"; fi
+
+[[ -n "$target" && -n "$user" ]] || { usage >&2; die "--target and --user are required" 2; }
+[[ "$target" == /* && "$target" != / ]] || die "--target must be an absolute path other than /" 2
+target="${target%/}"
+[[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$user" != root ]] || die "invalid user name: $user" 2
+[[ "$hostname" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,62})$ ]] || die "invalid hostname" 2
+[[ "$timezone" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || die "invalid timezone" 2
+[[ "$locale" =~ ^[a-z]{2,3}_[A-Z]{2}\.UTF-8$ ]] || die "locale must look like en_US.UTF-8" 2
+[[ "$keymap" =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid keymap" 2
+[[ "$desktop" == none || "$desktop" == xfce ]] || die "desktop must be none or xfce" 2
+
+plan() {
+    cat <<P
+
+  Target    : $target
+  User      : $user (sudo)
+  Hostname  : $hostname
+  Timezone  : $timezone
+  Locale    : $locale
+  Keymap    : $keymap
+  Desktop   : $desktop
+  Bootloader: systemd-boot on $target/boot
+P
+}
+if ((dry)); then plan; log "Dry run: nothing was changed"; exit 0; fi
+
+check_env || die "environment check failed" 4
+
+# Locate payload: live ISO first, then a source checkout
+here="$(cd "$(dirname "$0")" && pwd)"
+if [[ -d /usr/share/mods/overlay ]]; then payload=/usr/share/mods
+else payload="$here/.."; fi
+if [[ -d "$payload/overlay" ]]; then overlay="$payload/overlay"; else overlay="$payload/rootfs/overlay"; fi
+[[ -x "$overlay/usr/lib/mods/apply-branding" || -f "$overlay/usr/lib/mods/apply-branding" ]] || die "MODS overlay not found" 5
+[[ -f "$payload/packages/common.txt" ]] || die "package lists not found" 5
+
+mountpoint -q "$target" || die "$target is not a mount point" 4
+mountpoint -q "$target/boot" || die "Mount the EFI partition on $target/boot" 4
+[[ "$(findmnt -no FSTYPE "$target/boot")" == vfat ]] || die "$target/boot must be a FAT (EFI) filesystem" 4
+extra="$(find "$target" -mindepth 1 -maxdepth 1 ! -name boot ! -name lost+found ! -name home -print -quit)"
+[[ -z "$extra" ]] || die "$target is not empty (found $extra). Refusing to install over data." 4
+for f in vmlinuz-linux initramfs-linux.img loader/loader.conf loader/entries/modsos.conf; do
+    [[ ! -e "$target/boot/$f" ]] || die "$target/boot/$f already exists (another install?). Refusing to overwrite." 4
+done
+rootsrc="$(findmnt -no SOURCE "$target")"; rootsrc="${rootsrc%%\[*}"
+[[ "$rootsrc" != /dev/mapper/* ]] || die "LUKS/LVM roots are not supported in this version" 4
+uuid="$(findmnt -no UUID "$target")"
+[[ -n "$uuid" ]] || die "cannot read root filesystem UUID" 4
+rootflags=""
+if [[ "$(findmnt -no FSTYPE "$target")" == btrfs ]]; then
+    sub="$(findmnt -no FSROOT "$target")"
+    [[ "$sub" == / ]] || rootflags=" rootflags=subvol=$sub"
+fi
+
+lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS
+plan
+echo "systemd-boot will be written to the EFI partition, including the fallback EFI/BOOT/BOOTX64.EFI."
+read -r -p "Type INSTALL to continue: " answer
+[[ "$answer" == INSTALL ]] || die "cancelled by user"
+
+logfile=/var/log/mods-install.log
+exec > >(tee -a "$logfile") 2>&1
+trap 'printf "ERROR: installation failed at line %s. See %s\n" "$LINENO" "$logfile" >&2' ERR
+
+lists=("$payload/packages/common.txt" "$payload/packages/x86_64.txt")
+[[ "$desktop" == xfce ]] && lists+=("$payload/packages/desktop-xfce.txt")
+mapfile -t pkgs < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' "${lists[@]}" | awk 'NF && !s[$0]++')
+ucode=""
+grep -q GenuineIntel /proc/cpuinfo && ucode=intel-ucode
+grep -q AuthenticAMD /proc/cpuinfo && ucode=amd-ucode
+
+log "Installing packages"
+pacstrap -K "$target" base linux linux-firmware ${ucode:+"$ucode"} "${pkgs[@]}"
+genfstab -U "$target" >> "$target/etc/fstab"
+
+log "Applying MODS OS"
+cp -r --no-preserve=ownership "$overlay/." "$target/"
+chmod 755 "$target/usr/bin/mods" "$target/usr/lib/mods/apply-branding"
+chmod 440 "$target/etc/sudoers.d/10-mods-wheel"
+arch-chroot "$target" /usr/lib/mods/apply-branding
+
+[[ -f "$target/usr/share/zoneinfo/$timezone" ]] || die "unknown timezone: $timezone" 2
+ln -sfn "/usr/share/zoneinfo/$timezone" "$target/etc/localtime"
+grep -q "^#\?$locale UTF-8" "$target/etc/locale.gen" || die "unknown locale: $locale" 2
+sed -i "s/^#\($locale UTF-8\)/\1/" "$target/etc/locale.gen"
+arch-chroot "$target" locale-gen
+echo "LANG=$locale" > "$target/etc/locale.conf"
+echo "KEYMAP=$keymap" > "$target/etc/vconsole.conf"
+echo "$hostname" > "$target/etc/hostname"
+printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s\n' "$hostname" >> "$target/etc/hosts"
+
+arch-chroot "$target" useradd -m -G wheel -s /bin/bash "$user"
+for who in "$user" root; do
+    log "Set the password for $who"
+    until arch-chroot "$target" passwd "$who"; do echo "Try again."; done
+done
+arch-chroot "$target" systemctl enable NetworkManager.service systemd-timesyncd.service mods-update-check.timer fstrim.timer
+[[ "$desktop" == xfce ]] && arch-chroot "$target" systemctl enable lightdm.service
+
+log "Installing bootloader"
+arch-chroot "$target" mkinitcpio -P
+arch-chroot "$target" bootctl install
+mkdir -p "$target/boot/loader/entries"
+printf 'default modsos.conf\ntimeout 4\nconsole-mode keep\n' > "$target/boot/loader/loader.conf"
+{
+    echo "title   MODS OS"
+    echo "linux   /vmlinuz-linux"
+    [[ -n "$ucode" ]] && echo "initrd  /$ucode.img"
+    echo "initrd  /initramfs-linux.img"
+    echo "options root=UUID=$uuid rw$rootflags"
+} > "$target/boot/loader/entries/modsos.conf"
+
+log "Validating installation"
+for f in boot/vmlinuz-linux boot/initramfs-linux.img boot/loader/entries/modsos.conf etc/fstab usr/bin/mods; do
+    [[ -s "$target/$f" ]] || die "validation failed: $f missing" 5
+done
+grep -q '^ID=modsos' "$target/etc/os-release" || die "validation failed: os-release" 5
+log "Installation finished. Reboot after: umount -R $target"
+cp "$logfile" "$target/var/log/mods-install.log"

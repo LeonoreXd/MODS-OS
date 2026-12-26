@@ -1,0 +1,10 @@
+# Installed on every MODS OS target
+base
+sudo
+nano
+less
+curl
+git
+openssh
+bash-completion
+pacman-contrib

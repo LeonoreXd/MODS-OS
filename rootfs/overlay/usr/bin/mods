@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# MODS OS system utility (wrapper around pacman and standard tools)
+set -euo pipefail
+R="${MODS_ROOT:-}"   # alternate root, used by tests
+
+usage() {
+    cat <<'U'
+usage: mods <command>
+  info                 system summary
+  update               full system upgrade (pacman -Syu)
+  check                list available updates
+  install PKG...       install packages
+  remove PKG...        remove packages and unused dependencies
+  search TERM          search repositories
+  user add NAME [--admin]
+  net                  network status
+  doctor               basic health checks
+  version
+U
+}
+die() { echo "mods: $1" >&2; exit "${2:-1}"; }
+need_root() { ((EUID == 0)) || die "this command needs root (use sudo)" 4; }
+version() { sed -n 's/^VERSION_ID=//p' "$R/etc/os-release" | tr -d '"'; }
+pm() {
+    command -v pacman >/dev/null || die "pacman not found" 3
+    # pacman's download sandbox does not work under proot
+    if [[ "${container:-}" == proot-distro ]]; then pacman --disable-sandbox "$@"; else pacman "$@"; fi
+}
+ensure_keys() {
+    [[ -f /etc/pacman.d/gnupg/trustdb.gpg ]] && return
+    echo "Creating the pacman keyring (first run)..."
+    pacman-key --init
+    if [[ "$(uname -m)" == aarch64 ]]; then pacman-key --populate archlinuxarm
+    else pacman-key --populate archlinux; fi
+}
+
+cmd="${1:-help}"; (($#)) && shift
+case "$cmd" in
+    help|-h|--help) usage ;;
+    version) echo "MODS OS $(version)" ;;
+    info)
+        cat "$R/usr/share/mods/logo.txt"
+        printf 'Version : %s\nKernel  : %s\nArch    : %s\nEnv     : %s\n' \
+            "$(version)" "$(uname -r)" "$(uname -m)" "${container:-native}"
+        if command -v pacman >/dev/null; then printf 'Packages: %s\n' "$(pacman -Qq | wc -l)"; fi ;;
+    update) need_root; ensure_keys; pm -Syu "$@" ;;
+    check)
+        command -v checkupdates >/dev/null || die "install pacman-contrib" 3
+        rc=0; checkupdates || rc=$?
+        if ((rc == 2)); then echo "System is up to date"; else exit "$rc"; fi ;;
+    install) need_root; (($#)) || die "name at least one package" 2; ensure_keys; pm -Syu --needed "$@" ;;
+    remove) need_root; (($#)) || die "name at least one package" 2; pm -Rs "$@" ;;
+    search) (($#)) || die "give a search term" 2; pm -Ss "$@" ;;
+    user)
+        [[ "${1:-}" == add && -n "${2:-}" ]] || die "usage: mods user add NAME [--admin]" 2
+        name="$2"
+        [[ "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "invalid user name" 2
+        [[ -z "${3:-}" || "${3:-}" == --admin ]] || die "unknown option: $3" 2
+        need_root
+        if [[ "${3:-}" == --admin ]]; then useradd -m -G wheel -s /bin/bash "$name"
+        else useradd -m -s /bin/bash "$name"; fi
+        passwd "$name" ;;
+    net)
+        if command -v nmcli >/dev/null && nmcli -t general status 2>/dev/null; then nmcli device status
+        else echo "NetworkManager not running (normal under proot; Android manages the network)"; fi ;;
+    doctor)
+        bad=0
+        ok() { printf 'OK    %s\n' "$1"; }
+        no() { printf 'FAIL  %s\n' "$1"; bad=1; }
+        grep -q '^ID=modsos' "$R/etc/os-release" 2>/dev/null && ok "branding" || no "branding (run /usr/lib/mods/apply-branding)"
+        command -v pacman >/dev/null && ok "pacman present" || no "pacman missing"
+        [[ -f /etc/pacman.d/gnupg/trustdb.gpg ]] && ok "pacman keyring" || no "pacman keyring (run: sudo mods update)"
+        getent hosts archlinux.org >/dev/null && ok "DNS resolution" || no "DNS resolution"
+        if [[ -d /run/systemd/system ]]; then
+            [[ -z "$(systemctl --failed --no-legend 2>/dev/null)" ]] && ok "no failed units" || no "failed systemd units"
+        else echo "SKIP  systemd not running"; fi
+        exit "$bad" ;;
+    *) usage >&2; die "unknown command: $cmd" 2 ;;
+esac

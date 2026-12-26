@@ -1,0 +1,8 @@
+# Optional desktop
+xorg-server
+xorg-xinit
+xfce4
+lightdm
+lightdm-gtk-greeter
+network-manager-applet
+ttf-dejavu

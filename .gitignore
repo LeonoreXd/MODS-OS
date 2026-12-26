@@ -1,0 +1,8 @@
+build/work/
+build/dist/
+build/cache/
+build/logs/
+*.iso
+*.zip
+*.log
+.env

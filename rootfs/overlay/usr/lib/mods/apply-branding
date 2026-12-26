@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Write MODS OS identity files. Re-run by a pacman hook after "filesystem" upgrades.
+set -euo pipefail
+R="${MODS_ROOT:-}"
+s="$R/usr/share/mods"
+mkdir -p "$R/etc"
+# /etc/os-release is a symlink upstream; replace it without touching /usr/lib/os-release
+rm -f "$R/etc/os-release"
+install -m 644 "$s/os-release" "$R/etc/os-release"
+install -m 644 "$s/motd" "$R/etc/motd"
+install -m 644 "$s/issue" "$R/etc/issue"

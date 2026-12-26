@@ -1,0 +1,10 @@
+[Unit]
+Description=MODS OS: list available updates (does not install)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# checkupdates exits 2 when there is nothing to update
+SuccessExitStatus=2
+ExecStart=/usr/bin/checkupdates

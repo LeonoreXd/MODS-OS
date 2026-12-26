@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = filesystem
+
+[Action]
+Description = Applying MODS OS branding...
+When = PostTransaction
+Exec = /usr/lib/mods/apply-branding
