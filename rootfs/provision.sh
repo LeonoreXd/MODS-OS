@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+ #!/usr/bin/env bash
 # Runs INSIDE an Arch Linux ARM system (chroot or proot) and turns it into MODS OS.
 # Usage: provision.sh <source-dir>
 set -Eeuo pipefail
@@ -7,7 +7,18 @@ src="${1:?usage: provision.sh <source-dir>}"
 [[ -f /etc/arch-release ]] || { echo "ERROR: not an Arch system" >&2; exit 4; }
 source "$src/scripts/lib/common.sh"
 
-pm() { pacman --disable-sandbox "$@"; }
+pm() { pacman --disable-sandbox --disable-download-timeout "$@"; }
+
+# Mobile connections drop; pacman keeps finished downloads, so retrying continues
+retry() {
+    local i
+    for i in 1 2 3 4 5; do
+        "$@" && return 0
+        warn "Attempt $i/5 failed"
+        ((i < 5)) && sleep 10
+    done
+    return 1
+}
 
 # CheckSpace cannot read mount points reliably inside proot/chroot
 sed -i 's/^CheckSpace/#CheckSpace/' /etc/pacman.conf
@@ -16,17 +27,18 @@ log "Initialising pacman keyring"
 pacman-key --init
 pacman-key --populate archlinuxarm
 
-# A rootfs has no use for a kernel
-if pacman -Qq linux-aarch64 >/dev/null 2>&1; then
-    log "Removing kernel package"
-    pm -Rns --noconfirm linux-aarch64 || warn "kernel removal failed, continuing"
+# A rootfs has no use for a kernel or hardware firmware (hundreds of MB)
+mapfile -t hw < <(pacman -Qq | grep -E '^linux-(aarch64|firmware)(-|$)' || true)
+if ((${#hw[@]})); then
+    log "Removing: ${hw[*]}"
+    pm -Rns --noconfirm "${hw[@]}" || warn "kernel/firmware removal failed, continuing"
 fi
 
 log "Upgrading base system"
-pm -Syu --noconfirm
+retry pm -Syu --noconfirm
 mapfile -t pkgs < <(read_packages "$src/packages/common.txt" "$src/packages/aarch64.txt")
 log "Installing ${#pkgs[@]} packages"
-pm -S --noconfirm --needed "${pkgs[@]}"
+retry pm -S --noconfirm --needed "${pkgs[@]}"
 
 log "Applying MODS OS overlay"
 cp -r --no-preserve=ownership "$src/rootfs/overlay/." /
