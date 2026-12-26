@@ -123,7 +123,7 @@ genfstab -U "$target" >> "$target/etc/fstab"
 
 log "Applying MODS OS"
 cp -r --no-preserve=ownership "$overlay/." "$target/"
-chmod 755 "$target/usr/bin/mods" "$target/usr/lib/mods/apply-branding"
+chmod 755 "$target/usr/bin/mods" "$target/usr/bin/mods-tools" "$target/usr/lib/mods/apply-branding"
 chmod 440 "$target/etc/sudoers.d/10-mods-wheel"
 arch-chroot "$target" /usr/lib/mods/apply-branding
 

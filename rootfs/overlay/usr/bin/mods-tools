@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Security tool sets (the tools known from Kali), installed from the Arch repositories.
+set -euo pipefail
+declare -A SET=(
+    [net]="nmap tcpdump whois bind traceroute openbsd-netcat socat"
+    [web]="sqlmap nikto gobuster ffuf"
+    [password]="john hydra hashcat"
+    [forensic]="perl-image-exiftool binwalk sleuthkit testdisk"
+    [reverse]="radare2 gdb strace"
+)
+usage() {
+    echo "usage: mods tools list | mods tools install <category>..."
+    local k; for k in net web password forensic reverse; do printf '  %-9s %s\n' "$k" "${SET[$k]}"; done
+}
+case "${1:-list}" in
+    list|help|-h|--help) usage ;;
+    install)
+        shift
+        (($#)) || { usage >&2; exit 2; }
+        want=()
+        for c in "$@"; do
+            [[ "$c" =~ ^(net|web|password|forensic|reverse)$ ]] || { echo "unknown category: $c" >&2; exit 2; }
+            read -r -a p <<<"${SET[$c]}"
+            want+=("${p[@]}")
+        done
+        have=()
+        for p in "${want[@]}"; do
+            if pacman -Si "$p" >/dev/null 2>&1; then have+=("$p")
+            else echo "SKIP  $p (not in the enabled repositories)"; fi
+        done
+        ((${#have[@]})) || { echo "nothing to install" >&2; exit 1; }
+        echo "Only test systems you own or have written permission to test."
+        exec mods install "${have[@]}" ;;
+    *) usage >&2; exit 2 ;;
+esac

@@ -42,7 +42,7 @@ retry pm -S --noconfirm --needed "${pkgs[@]}"
 
 log "Applying MODS OS overlay"
 cp -r --no-preserve=ownership "$src/rootfs/overlay/." /
-chmod 755 /usr/bin/mods /usr/lib/mods/apply-branding
+chmod 755 /usr/bin/mods /usr/bin/mods-tools /usr/lib/mods/apply-branding
 chmod 440 /etc/sudoers.d/10-mods-wheel
 /usr/lib/mods/apply-branding
 sed -i 's/^#\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen

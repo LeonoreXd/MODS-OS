@@ -12,3 +12,10 @@ motd=motd
 install -m 644 "$s/$motd" "$R/etc/motd"
 sed -n 's/^VERSION_ID=/Version  : /p' "$s/os-release" | tr -d '"' >> "$R/etc/motd"
 install -m 644 "$s/issue" "$R/etc/issue"
+# Light green prompt
+if [[ -f "$R/etc/bash.bashrc" ]] && ! grep -q '^# MODS prompt' "$R/etc/bash.bashrc"; then
+    cat >> "$R/etc/bash.bashrc" <<'PROMPT'
+# MODS prompt
+PS1='\[\e[1;92m\][\u@MODS-OS \W]\$ \[\e[0m\]'
+PROMPT
+fi

@@ -15,6 +15,7 @@ usage: mods <command>
   user add NAME [--admin]
   net                  network status
   doctor               basic health checks
+  tools                security tool sets (mods tools list)
   version
 U
 }
@@ -36,6 +37,7 @@ ensure_keys() {
 
 cmd="${1:-help}"; (($#)) && shift
 case "$cmd" in
+    tools) exec mods-tools "$@" ;;
     help|-h|--help) usage ;;
     version) echo "MODS OS $(version)" ;;
     info)
