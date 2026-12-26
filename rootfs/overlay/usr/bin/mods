@@ -39,7 +39,9 @@ case "$cmd" in
     help|-h|--help) usage ;;
     version) echo "MODS OS $(version)" ;;
     info)
-        cat "$R/usr/share/mods/logo.txt"
+        logo=logo.txt
+        [[ "${TERM:-}" != linux ]] || logo=logo-tty.txt
+        cat "$R/usr/share/mods/$logo"
         printf 'Version : %s\nKernel  : %s\nArch    : %s\nEnv     : %s\n' \
             "$(version)" "$(uname -r)" "$(uname -m)" "${container:-native}"
         if command -v pacman >/dev/null; then printf 'Packages: %s\n' "$(pacman -Qq | wc -l)"; fi ;;
