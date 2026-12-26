@@ -8,7 +8,7 @@ mkdir -p "$R/etc"
 rm -f "$R/etc/os-release"
 install -m 644 "$s/os-release" "$R/etc/os-release"
 motd=motd
-[[ "$(uname -m)" != x86_64 ]] || motd=motd-tty
+[[ "$(uname -m)" != x86_64 ]] || motd="motd-tty"
 install -m 644 "$s/$motd" "$R/etc/motd"
 sed -n 's/^VERSION_ID=/Version  : /p' "$s/os-release" | tr -d '"' >> "$R/etc/motd"
 install -m 644 "$s/issue" "$R/etc/issue"

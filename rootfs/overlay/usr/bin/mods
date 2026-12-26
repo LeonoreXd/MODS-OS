@@ -42,7 +42,7 @@ case "$cmd" in
     version) echo "MODS OS $(version)" ;;
     info)
         logo=logo.txt
-        [[ "${TERM:-}" != linux ]] || logo=logo-tty.txt
+        [[ "${TERM:-}" != linux ]] || logo="logo-tty.txt"
         cat "$R/usr/share/mods/$logo"
         printf 'Version : %s\nKernel  : %s\nArch    : %s\nEnv     : %s\n' \
             "$(version)" "$(uname -r)" "$(uname -m)" "${container:-native}"
