@@ -1,0 +1,91 @@
+name: MODS OS
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      desktop:
+        description: Desktop in the ISO
+        type: choice
+        options: [none, xfce]
+        default: none
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - run: bash scripts/validate-project.sh --strict
+      - run: bash tests/run-tests.sh
+
+  rootfs-arm64:
+    needs: validate
+    if: github.event_name != 'pull_request'
+    # Native ARM64 hosted runner (free for public repositories)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo bash scripts/install-dependencies.sh
+      - run: sudo bash build/build-rootfs.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: modsos-rootfs-arm64
+          path: build/dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-rootfs
+          path: build/logs/
+          if-no-files-found: ignore
+
+  iso-x86_64:
+    needs: validate
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash scripts/install-dependencies.sh
+      - run: bash build/build-iso.sh --desktop "${DESKTOP:-none}"
+        env:
+          DESKTOP: ${{ inputs.desktop }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: modsos-iso-x86_64
+          path: build/dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-iso
+          path: build/logs/
+          if-no-files-found: ignore
+
+  release:
+    needs: [rootfs-arm64, iso-x86_64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag must match VERSION
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: modsos-*
+          path: release
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" release/* --title "MODS OS $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
