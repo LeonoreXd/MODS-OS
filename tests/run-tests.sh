@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Behaviour tests that run on any Linux without root or network.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 pass=0 fail=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 t() { # t <expected-exit> <name> <command...>

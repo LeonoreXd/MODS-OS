@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 
 MODS_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck disable=SC2034
 MODS_VERSION="$(<"$MODS_SRC/VERSION")"
 
 log()  { printf '[%s] INFO  %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -27,6 +28,7 @@ start_log() {
     MODS_LOG="$MODS_SRC/build/logs/$1-$(date +%Y%m%d-%H%M%S).log"
     exec > >(tee -a "$MODS_LOG") 2>&1
     log "Log file: $MODS_LOG"
+    # shellcheck disable=SC2154
     trap 'rc=$?; printf "ERROR at %s line %s (exit %s)\n" "${BASH_SOURCE[0]}" "$LINENO" "$rc" >&2' ERR
 }
 

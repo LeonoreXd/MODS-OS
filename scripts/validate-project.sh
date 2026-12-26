@@ -8,7 +8,7 @@ case "${1:-}" in
     -h|--help) echo "usage: bash scripts/validate-project.sh [--strict]"; exit 0 ;;
     *) die "unknown argument: $1" 2 ;;
 esac
-cd "$MODS_SRC"
+cd "$MODS_SRC" || exit 1
 fail=0
 ok() { echo "PASS  $1"; }
 no() { echo "FAIL  $1"; fail=1; }
